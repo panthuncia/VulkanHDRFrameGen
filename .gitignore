@@ -1,0 +1,6 @@
+/build/
+/.cache/
+/external/streamline-sdk-2.12.0/
+/external/streamline-sdk-v2.12.0.zip
+*.log
+imgui.ini

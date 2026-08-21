@@ -1,0 +1,9 @@
+[submodule "external/dxvk"]
+	path = external/dxvk
+	url = https://github.com/community-shaders/dxvk.git
+[submodule "external/streamline"]
+	path = external/streamline
+	url = https://github.com/NVIDIA-RTX/Streamline.git
+[submodule "external/imgui"]
+	path = external/imgui
+	url = https://github.com/ocornut/imgui.git
