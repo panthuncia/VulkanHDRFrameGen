@@ -119,6 +119,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 			ForcesHdr10PresentConversion(mode) ? L"1" : nullptr);
 		SetEnvironmentVariableW(L"DXVK_HDR10_VIA_SCRGB",
 			mode == PresentationMode::VulkanStreamlineScRgb ? L"1" : nullptr);
+		if (mode == PresentationMode::VulkanStreamlineScRgb)
+			Log::Warn("DLSS-G limitation diagnostic: the HDR10-to-scRGB conversion makes Streamline's effective swapchain FP16/scRGB, which NVIDIA documents as unsupported for frame generation");
 		std::wstring dxvkConfig;
 		if (useExclusiveVulkanHdr) {
 			dxvkConfig = L"dxvk.allowFse = True";
@@ -188,7 +190,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 		DxvkRuntime dxvk;
 		std::unique_ptr<FrameGenerationSession> streamline;
 		StreamlineVulkan* vulkanStreamline = nullptr;
-		if (mode == PresentationMode::VulkanStreamlineScRgb) {
+		if (UsesVulkanStreamline(mode)) {
 			auto session = std::make_unique<StreamlineVulkan>(dxvk);
 			if (!session->InitializeBeforeVulkan(directory / L"runtime"))
 				throw std::runtime_error("Vulkan Streamline initialization failed");

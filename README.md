@@ -52,7 +52,8 @@ Shaders checkout.
 | Vulkan WSI scRGB | RGBA16F linear scRGB -> scRGB WSI | Working Vulkan HDR reference. |
 | scRGB pre-conversion limitation | HDR scene converted in the app target | Shows that app conversion cannot reach private generated frames. |
 | D3D12 Streamline + native DXGI HDR10 | DXVK shared D3D12 images -> Streamline -> DXGI HDR10 | Working production-style path. |
-| Vulkan Streamline HDR10 -> WSI scRGB | HDR10 app image -> DXVK conversion -> Vulkan Streamline -> scRGB WSI | All-Vulkan FG path; no D3D12, sharing, or DXGI presenter. |
+| Vulkan Streamline + native WSI HDR10 | HDR10 app image -> Vulkan Streamline -> HDR10 WSI | FG control that keeps Streamline's swapchain in its supported RGB10/PQ format. |
+| Vulkan Streamline HDR10 -> WSI scRGB | HDR10 app image -> DXVK conversion -> Vulkan Streamline -> scRGB WSI | All-Vulkan conversion path; HDR works, but Streamline suppresses FG on its unsupported FP16/scRGB swapchain. |
 
 ## All-Vulkan Streamline/scRGB mode
 
@@ -73,10 +74,22 @@ longer a dual-swapchain implementation. The actual ordering is:
    the underlying DXVK `VkImage`/`VkImageView` resources.
 
 The conversion occurs before the Streamline-interposed `vkQueuePresentKHR`.
-Streamline therefore owns and generates for a real scRGB Vulkan swapchain; the
-sample does not attempt to recover proprietary generated images afterward.
+Streamline therefore owns a real FP16/scRGB Vulkan swapchain. [NVIDIA's DLSS-G
+programming guide](external/streamline/docs/ProgrammingGuideDLSS_G.md#110-dlss-g-and-hdr)
+explicitly says that FP16/scRGB is unsupported, and the
+observed `numFramesActuallyPresented` remains 1. `numFramesToGenerateMax = 5`
+only describes hardware capability; it does not mean any frames were generated.
+The sample does not attempt to recover proprietary generated images afterward.
 There is no D3D12 device or queue, shared texture, or DXGI swapchain in this
 mode. `DXVK_HDR10_VIA_SCRGB=1` gates the behavior, leaving native HDR10 intact.
+
+For FG and correct scRGB output to coexist, conversion must happen *after*
+Streamline generates into a supported HDR10 proxy swapchain. The current DXVK
+present blit is above Streamline's Vulkan hooks, so changing its destination
+also changes the swapchain format Streamline owns. A true HDR10 -> Streamline
+FG -> scRGB WSI path therefore needs a downstream Vulkan presentation layer (or
+equivalent NVIDIA support) that exposes HDR10 to Streamline but creates and
+converts into a separate scRGB driver swapchain beneath it.
 
 The mode registers DXVK's DLSS-G swapchain-ownership callback. Without that
 registration DXVK attaches an incompatible maintenance present fence to the
@@ -116,7 +129,8 @@ Observed on an NVIDIA GeForce RTX 5070 Laptop GPU, Vulkan driver `610.88.0`, a
 | Vulkan HDR10, 600-nit metadata | Same HDR10 surface | Visually identical. |
 | Vulkan HDR10, forced PQ-linear-PQ conversion | Same HDR10 surface | Responsive; compare physical brightness with pass-through. |
 | D3D12 Streamline/native DXGI HDR10 | RGB10A2 / PQ BT.2020 | Correct HDR and FG. |
-| Vulkan Streamline HDR10 -> scRGB WSI | FP16 / extended-linear scRGB | Correct HDR; Vulkan DLSS-G present telemetry remains active over sustained presentation. |
+| Vulkan Streamline/native HDR10 WSI | RGB10A2 / PQ BT.2020 | FG active: `numFramesActuallyPresented=2` from frame 2 through a 480-present A/B run; HDR remains dim because of the separate NVIDIA WSI HDR10 issue. |
+| Vulkan Streamline HDR10 -> scRGB WSI | FP16 / extended-linear scRGB | Correct HDR, but no FG: `numFramesActuallyPresented=1` throughout the otherwise-identical run. |
 | Application-controlled Vulkan FSE | No swapchain reached | NVIDIA ICD access violation `0xC0000005` in the first surface-format query. |
 
 The triangle-centroid readback is approximately PQ `(0.558, 0.564, 0.556)`,
@@ -124,6 +138,14 @@ representing the intended hundreds-of-nits signal. Omitting or changing static
 metadata has no visible effect, making a metadata-unit error unlikely. DXVK's
 normal same-space HDR10 blit is pass-through; the forced-conversion mode does
 PQ/BT.2020 -> linear scRGB/Rec.709 -> PQ/BT.2020 for comparison.
+
+The native-HDR10 versus scRGB Streamline A/B also rules out missing Reflex as
+the cause of the latter's missing generated frames. Both modes use the same
+`slReflexSleep`, `slReflexSetOptions`, PCL markers, frame tokens, constants,
+resource tags, and DXVK `VK_NV_low_latency2` bridge. Streamline logs a warning
+that its generic Vulkan `setAsyncFrameMarker` entry point is not implemented,
+then delegates to its NVIDIA Vulkan low-latency backend. The HDR10 control still
+sustains 2x presentation with that same warning.
 
 Vulkan HDR modes use a per-monitor-DPI-aware borderless window covering the
 physical output and set `dxvk.allowFse=True`. This is required for the working
@@ -156,5 +178,6 @@ screenshot; physical display observation is authoritative.
 ./build.ps1 -SkipDependencies -Run -Mode vulkan-hdr10-forced-conversion
 ./build.ps1 -SkipDependencies -Run -Mode vulkan-hdr10-application-fse
 ./build.ps1 -SkipDependencies -Run -Mode native-dxgi-hdr10
+./build.ps1 -SkipDependencies -Run -Mode vulkan-streamline-hdr10
 ./build.ps1 -SkipDependencies -Run -Mode vulkan-streamline-scrgb
 ```

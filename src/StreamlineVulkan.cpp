@@ -433,7 +433,7 @@ void StreamlineVulkan::DestroyWrapped(WrappedImage& wrapped)
 
 std::string StreamlineVulkan::StatusText() const
 {
-	return std::format("Vulkan DLSS-G {} | presented {} | max {} | status 0x{:X} | VkPresent {} | submit/begin/end {}/{}/{}",
+	return std::format("Vulkan DLSS-G {} | presented {} | capability max {} | status 0x{:X} | VkPresent {} | submit/begin/end {}/{}/{}",
 		enabled.load() ? "enabled" : "disabled", FramesPresented(), MaxGeneratedFrames(),
 		dlssgStatusBits.load(), lastPresentResult.load(), submittedFrames.load(),
 		begunPresents.load(), completedPresents.load());

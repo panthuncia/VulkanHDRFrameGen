@@ -5,7 +5,8 @@ param(
     [ValidateSet('sdr', 'vulkan-hdr10', 'vulkan-hdr10-no-metadata',
         'vulkan-hdr10-content-metadata', 'vulkan-hdr10-application-fse',
         'vulkan-hdr10-forced-conversion', 'vulkan-scrgb', 'scrgb-preconvert',
-        'native-dxgi-hdr10', 'vulkan-streamline-scrgb', 'dual-swapchain-scrgb')]
+        'native-dxgi-hdr10', 'vulkan-streamline-hdr10', 'vulkan-streamline-scrgb',
+        'dual-swapchain-scrgb')]
     [string]$Mode = 'sdr'
 )
 

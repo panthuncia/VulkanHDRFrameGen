@@ -509,11 +509,12 @@ void Renderer::DrawControlPanel()
 		ImGui::TextColored(stateColor, "Actual state: %s",
 			actuallyGenerating ? "GENERATING AND PRESENTING" :
 			frameGenerationEnabled ? "REQUESTED, NOT PRESENTING" : "OFF");
-		ImGui::Text("Maximum generated frames: %u", streamline->MaxGeneratedFrames());
+		ImGui::Text("Maximum supported generated frames: %u", streamline->MaxGeneratedFrames());
 		if (mode == PresentationMode::VulkanStreamlineScRgb) {
 			ImGui::Separator();
-			ImGui::TextColored({ 0.25f, 1.0f, 0.35f, 1.0f }, "ALL-VULKAN HDR10 -> scRGB PATH");
+			ImGui::TextColored({ 1.0f, 0.65f, 0.2f, 1.0f }, "ALL-VULKAN HDR10 -> scRGB LIMITATION");
 			ImGui::TextWrapped("HDR10 application image -> DXVK present conversion -> Streamline-interposed scRGB Vulkan WSI");
+			ImGui::TextWrapped("Streamline sees an FP16/scRGB swapchain. NVIDIA documents that format as unsupported by DLSS-G, so only the application frame is presented.");
 			ImGui::TextDisabled("No D3D12 device, shared texture, or DXGI presenter is used by this mode.");
 		}
 	} else {
