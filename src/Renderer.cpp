@@ -139,8 +139,7 @@ PsOutput PSMain(VsOutput input)
 
 Renderer::Renderer(DxvkRuntime& runtime, PresentationMode selectedMode) :
 	dxvk(runtime), mode(selectedMode), description(DescribeMode(selectedMode)),
-	wsiFifoPresent(UsesFullscreenVulkanWsi(selectedMode) &&
-		selectedMode != PresentationMode::VulkanStreamlineScRgb)
+	wsiFifoPresent(UsesFullscreenVulkanWsi(selectedMode))
 {
 }
 
@@ -510,13 +509,6 @@ void Renderer::DrawControlPanel()
 			actuallyGenerating ? "GENERATING AND PRESENTING" :
 			frameGenerationEnabled ? "REQUESTED, NOT PRESENTING" : "OFF");
 		ImGui::Text("Maximum supported generated frames: %u", streamline->MaxGeneratedFrames());
-		if (mode == PresentationMode::VulkanStreamlineScRgb) {
-			ImGui::Separator();
-			ImGui::TextColored({ 1.0f, 0.65f, 0.2f, 1.0f }, "ALL-VULKAN HDR10 -> scRGB LIMITATION");
-			ImGui::TextWrapped("HDR10 application image -> DXVK present conversion -> Streamline-interposed scRGB Vulkan WSI");
-			ImGui::TextWrapped("Streamline sees an FP16/scRGB swapchain. NVIDIA documents that format as unsupported by DLSS-G, so only the application frame is presented.");
-			ImGui::TextDisabled("No D3D12 device, shared texture, or DXGI presenter is used by this mode.");
-		}
 		if (mode == PresentationMode::VulkanStreamlineHdr10ToScRgb) {
 			ImGui::Separator();
 			ImGui::TextColored({ 0.25f, 1.0f, 0.35f, 1.0f }, "DOWNSTREAM HDR10 -> scRGB LAYER");

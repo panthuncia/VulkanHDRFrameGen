@@ -13,8 +13,6 @@ enum class PresentationMode
 	VulkanScRgb,
 	ScRgbPreConversion,
 	NativeDxgiHdr10,
-	VulkanStreamlineHdr10,
-	VulkanStreamlineScRgb,
 	VulkanStreamlineHdr10ToScRgb,
 };
 
@@ -61,19 +59,9 @@ inline constexpr std::array kModes{
 	ModeDescription{ PresentationMode::NativeDxgiHdr10, L"native-dxgi-hdr10", L"D3D12 Streamline + native DXGI HDR10 (working)",
 		L"HDR10 / D3D12 Streamline / DXGI", L"Working comparison: DXVK rendering, shared D3D12 resources, Streamline DLSS-G, native DXGI presentation.",
 		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, true, true, true, false },
-	ModeDescription{ PresentationMode::VulkanStreamlineHdr10, L"vulkan-streamline-hdr10",
-		L"Vulkan Streamline + native WSI HDR10 (FG control)",
-		L"Vulkan Streamline / HDR10 WSI", L"All-Vulkan control: keeps Streamline's swapchain in its supported RGB10 HDR10 format, without the scRGB conversion.",
-		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
-		true, false, true, true },
-	ModeDescription{ PresentationMode::VulkanStreamlineScRgb, L"vulkan-streamline-scrgb",
-		L"Vulkan Streamline HDR10 -> WSI scRGB",
-		L"Vulkan Streamline / scRGB WSI", L"All-Vulkan path: HDR10 application pixels are converted to linear scRGB for the effective WSI surface and presented through Vulkan Streamline.",
-		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
-		true, false, true, true },
 	ModeDescription{ PresentationMode::VulkanStreamlineHdr10ToScRgb, L"vulkan-streamline-hdr10-to-scrgb",
 		L"Vulkan Streamline HDR10 -> downstream scRGB WSI",
-		L"Vulkan Streamline / downstream scRGB", L"Corrected all-Vulkan path: Streamline generates into a virtual HDR10 swapchain, then a lower Vulkan layer converts every present to the real scRGB WSI swapchain.",
+		L"Vulkan Streamline / downstream scRGB", L"All-Vulkan path: Streamline generates into a virtual HDR10 swapchain, then a lower Vulkan layer converts every present to the real scRGB WSI swapchain.",
 		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
 		true, false, true, true },
 };
@@ -88,9 +76,6 @@ inline const ModeDescription& DescribeMode(PresentationMode mode)
 
 inline PresentationMode ParseMode(std::wstring_view argument)
 {
-	// Preserve the original experiment's command line for existing scripts.
-	if (argument == L"dual-swapchain-scrgb")
-		return PresentationMode::VulkanStreamlineScRgb;
 	for (const auto& description : kModes)
 		if (description.argument == argument)
 			return description.mode;
@@ -107,8 +92,6 @@ inline bool UsesFullscreenVulkanWsi(PresentationMode mode)
 	case PresentationMode::VulkanHdr10ForcedConversion:
 	case PresentationMode::VulkanScRgb:
 	case PresentationMode::ScRgbPreConversion:
-	case PresentationMode::VulkanStreamlineHdr10:
-	case PresentationMode::VulkanStreamlineScRgb:
 	case PresentationMode::VulkanStreamlineHdr10ToScRgb:
 		return true;
 	default:
@@ -118,9 +101,7 @@ inline bool UsesFullscreenVulkanWsi(PresentationMode mode)
 
 inline bool UsesVulkanStreamline(PresentationMode mode)
 {
-	return mode == PresentationMode::VulkanStreamlineHdr10 ||
-		mode == PresentationMode::VulkanStreamlineScRgb ||
-		mode == PresentationMode::VulkanStreamlineHdr10ToScRgb;
+	return mode == PresentationMode::VulkanStreamlineHdr10ToScRgb;
 }
 
 inline bool UsesDownstreamScRgbLayer(PresentationMode mode)
