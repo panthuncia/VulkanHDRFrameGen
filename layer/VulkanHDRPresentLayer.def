@@ -1,0 +1,5 @@
+LIBRARY VulkanHDRPresentLayer
+EXPORTS
+    vkGetDeviceProcAddr
+    vkGetInstanceProcAddr
+    vkNegotiateLoaderLayerInterfaceVersion

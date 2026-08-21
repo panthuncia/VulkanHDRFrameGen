@@ -54,6 +54,7 @@ Shaders checkout.
 | D3D12 Streamline + native DXGI HDR10 | DXVK shared D3D12 images -> Streamline -> DXGI HDR10 | Working production-style path. |
 | Vulkan Streamline + native WSI HDR10 | HDR10 app image -> Vulkan Streamline -> HDR10 WSI | FG control that keeps Streamline's swapchain in its supported RGB10/PQ format. |
 | Vulkan Streamline HDR10 -> WSI scRGB | HDR10 app image -> DXVK conversion -> Vulkan Streamline -> scRGB WSI | All-Vulkan conversion path; HDR works, but Streamline suppresses FG on its unsupported FP16/scRGB swapchain. |
+| Vulkan Streamline HDR10 -> downstream scRGB WSI | HDR10 app image -> Vulkan Streamline -> lower conversion layer -> scRGB WSI | Corrected all-Vulkan path: Streamline generates in supported HDR10 and every resulting present is converted below it. |
 
 ## All-Vulkan Streamline/scRGB mode
 
@@ -87,9 +88,35 @@ For FG and correct scRGB output to coexist, conversion must happen *after*
 Streamline generates into a supported HDR10 proxy swapchain. The current DXVK
 present blit is above Streamline's Vulkan hooks, so changing its destination
 also changes the swapchain format Streamline owns. A true HDR10 -> Streamline
-FG -> scRGB WSI path therefore needs a downstream Vulkan presentation layer (or
-equivalent NVIDIA support) that exposes HDR10 to Streamline but creates and
-converts into a separate scRGB driver swapchain beneath it.
+FG -> scRGB WSI path therefore needs a downstream Vulkan presentation layer
+that exposes HDR10 to Streamline but creates and converts into a separate scRGB
+driver swapchain beneath it. The following mode implements that layer.
+
+## Corrected downstream conversion mode
+
+```powershell
+./build.ps1 -SkipDependencies -Run -Mode vulkan-streamline-hdr10-to-scrgb
+```
+
+`VK_LAYER_VulkanHDRFrameGen_scRGB` is enabled only for this mode and sits below
+`sl.interposer.dll` in the call chain. It performs the following virtualization:
+
+1. Intercepts Streamline's downstream HDR10 swapchain creation.
+2. Creates a real `R16G16B16A16_SFLOAT` / `EXTENDED_SRGB_LINEAR` WSI swapchain.
+3. Returns an equal-sized set of off-screen RGB10 HDR10 images as the virtual
+   swapchain images seen by Streamline.
+4. Redirects acquisition to the corresponding real scRGB image while preserving
+   the caller's acquire semaphore or fence.
+5. Intercepts every Streamline present, including generated frames, waits on its
+   render-complete semaphores, and submits a full-screen PQ/BT.2020 to linear
+   Rec.709/scRGB conversion.
+6. Signals a layer-owned semaphore and presents the real scRGB image through the
+   driver, forwarding present metadata and results.
+
+The layer also translates the swapchain handles used by `VK_NV_low_latency2` and
+keeps Streamline's private swapchain data locally. Passing either virtual handle
+to the NVIDIA ICD caused a deterministic access violation during Streamline's
+swapchain initialization.
 
 The mode registers DXVK's DLSS-G swapchain-ownership callback. Without that
 registration DXVK attaches an incompatible maintenance present fence to the
@@ -131,6 +158,7 @@ Observed on an NVIDIA GeForce RTX 5070 Laptop GPU, Vulkan driver `610.88.0`, a
 | D3D12 Streamline/native DXGI HDR10 | RGB10A2 / PQ BT.2020 | Correct HDR and FG. |
 | Vulkan Streamline/native HDR10 WSI | RGB10A2 / PQ BT.2020 | FG active: `numFramesActuallyPresented=2` from frame 2 through a 480-present A/B run; HDR remains dim because of the separate NVIDIA WSI HDR10 issue. |
 | Vulkan Streamline HDR10 -> scRGB WSI | FP16 / extended-linear scRGB | Correct HDR, but no FG: `numFramesActuallyPresented=1` throughout the otherwise-identical run. |
+| Vulkan Streamline HDR10 -> downstream scRGB WSI | Virtual RGB10/PQ over real FP16/extended-linear scRGB | Correct HDR signal path and active FG: `numFramesActuallyPresented=2`; the lower layer receives and converts roughly two driver presents per app present. |
 | Application-controlled Vulkan FSE | No swapchain reached | NVIDIA ICD access violation `0xC0000005` in the first surface-format query. |
 
 The triangle-centroid readback is approximately PQ `(0.558, 0.564, 0.556)`,
@@ -180,4 +208,5 @@ screenshot; physical display observation is authoritative.
 ./build.ps1 -SkipDependencies -Run -Mode native-dxgi-hdr10
 ./build.ps1 -SkipDependencies -Run -Mode vulkan-streamline-hdr10
 ./build.ps1 -SkipDependencies -Run -Mode vulkan-streamline-scrgb
+./build.ps1 -SkipDependencies -Run -Mode vulkan-streamline-hdr10-to-scrgb
 ```

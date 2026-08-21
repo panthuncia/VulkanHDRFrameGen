@@ -517,6 +517,11 @@ void Renderer::DrawControlPanel()
 			ImGui::TextWrapped("Streamline sees an FP16/scRGB swapchain. NVIDIA documents that format as unsupported by DLSS-G, so only the application frame is presented.");
 			ImGui::TextDisabled("No D3D12 device, shared texture, or DXGI presenter is used by this mode.");
 		}
+		if (mode == PresentationMode::VulkanStreamlineHdr10ToScRgb) {
+			ImGui::Separator();
+			ImGui::TextColored({ 0.25f, 1.0f, 0.35f, 1.0f }, "DOWNSTREAM HDR10 -> scRGB LAYER");
+			ImGui::TextWrapped("DXVK -> Streamline HDR10 proxy -> generated/real HDR10 presents -> lower Vulkan conversion layer -> real scRGB WSI");
+		}
 	} else {
 		ImGui::TextDisabled("DLSS-G is intentionally unavailable in this path.");
 		if (mode == PresentationMode::ScRgbPreConversion)

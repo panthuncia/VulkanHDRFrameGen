@@ -6,6 +6,7 @@ param(
         'vulkan-hdr10-content-metadata', 'vulkan-hdr10-application-fse',
         'vulkan-hdr10-forced-conversion', 'vulkan-scrgb', 'scrgb-preconvert',
         'native-dxgi-hdr10', 'vulkan-streamline-hdr10', 'vulkan-streamline-scrgb',
+        'vulkan-streamline-hdr10-to-scrgb',
         'dual-swapchain-scrgb')]
     [string]$Mode = 'sdr'
 )

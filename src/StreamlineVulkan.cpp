@@ -298,7 +298,9 @@ bool StreamlineVulkan::SubmitFrame(const sl::Constants& constants, ID3D11Resourc
 			pendingOptions.mvecDepthHeight = height;
 			pendingOptions.colorWidth = width;
 			pendingOptions.colorHeight = height;
-			pendingOptions.colorBufferFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+			// Streamline consumes the HDR10 proxy images. In the downstream-layer
+			// mode only the driver-facing swapchain is FP16/scRGB.
+			pendingOptions.colorBufferFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 			pendingOptions.depthBufferFormat = wrappedDepth.slResource.nativeFormat;
 			pendingOptions.mvecBufferFormat = wrappedMotion.slResource.nativeFormat;
 			pendingOptions.onErrorCallback = &ApiError;

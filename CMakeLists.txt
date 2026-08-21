@@ -7,6 +7,30 @@ endif()
 
 find_package(Vulkan REQUIRED)
 
+add_library(VulkanHDRPresentLayer SHARED
+    layer/HdrPresentLayer.cpp
+    layer/HdrPresentLayer.h
+    layer/VulkanHDRPresentLayer.def)
+target_compile_features(VulkanHDRPresentLayer PRIVATE cxx_std_23)
+target_compile_definitions(VulkanHDRPresentLayer PRIVATE UNICODE _UNICODE)
+target_compile_options(VulkanHDRPresentLayer PRIVATE /W4 /permissive-)
+target_include_directories(VulkanHDRPresentLayer PRIVATE "${Vulkan_INCLUDE_DIRS}")
+set_target_properties(VulkanHDRPresentLayer PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+set(LAYER_SHADER_OUTPUTS)
+foreach(shader IN ITEMS fullscreen.vert hdr10_to_scrgb.frag)
+    set(shaderOutput "${CMAKE_BINARY_DIR}/layer/${shader}.spv")
+    add_custom_command(
+        OUTPUT "${shaderOutput}"
+        COMMAND "${Vulkan_GLSLC_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/layer/${shader}" -o "${shaderOutput}"
+        DEPENDS "${CMAKE_CURRENT_LIST_DIR}/layer/${shader}"
+        VERBATIM)
+    list(APPEND LAYER_SHADER_OUTPUTS "${shaderOutput}")
+endforeach()
+add_custom_target(VulkanHDRPresentShaders DEPENDS ${LAYER_SHADER_OUTPUTS})
+add_dependencies(VulkanHDRPresentLayer VulkanHDRPresentShaders)
+
 set(DXVK_ROOT "${CMAKE_CURRENT_LIST_DIR}/external/dxvk" CACHE PATH "DXVK submodule")
 set(STREAMLINE_ROOT "${CMAKE_CURRENT_LIST_DIR}/external/streamline" CACHE PATH "Streamline source submodule")
 set(STREAMLINE_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/external/streamline-sdk-2.12.0" CACHE PATH
@@ -81,7 +105,18 @@ add_custom_command(TARGET VulkanHDRFrameGen POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${DXVK_ROOT}/build/src/dxgi/dxvk_dxgi.dll"
         "$<TARGET_FILE_DIR:VulkanHDRFrameGen>/runtime/dxvk_dxgi.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:VulkanHDRPresentLayer>"
+        "$<TARGET_FILE_DIR:VulkanHDRFrameGen>/runtime/VulkanHDRPresentLayer.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_LIST_DIR}/layer/VK_LAYER_VulkanHDRFrameGen_scRGB.json"
+        "$<TARGET_FILE_DIR:VulkanHDRFrameGen>/runtime/VK_LAYER_VulkanHDRFrameGen_scRGB.json"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${LAYER_SHADER_OUTPUTS}
+        "$<TARGET_FILE_DIR:VulkanHDRFrameGen>/runtime"
     VERBATIM)
+
+add_dependencies(VulkanHDRFrameGen VulkanHDRPresentLayer)
 
 foreach(runtimeFile IN LISTS STREAMLINE_RUNTIME_FILES)
     if(NOT EXISTS "${STREAMLINE_SDK_ROOT}/bin/x64/${runtimeFile}")

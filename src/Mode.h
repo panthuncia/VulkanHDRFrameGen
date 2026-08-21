@@ -15,6 +15,7 @@ enum class PresentationMode
 	NativeDxgiHdr10,
 	VulkanStreamlineHdr10,
 	VulkanStreamlineScRgb,
+	VulkanStreamlineHdr10ToScRgb,
 };
 
 struct ModeDescription
@@ -70,6 +71,11 @@ inline constexpr std::array kModes{
 		L"Vulkan Streamline / scRGB WSI", L"All-Vulkan path: HDR10 application pixels are converted to linear scRGB for the effective WSI surface and presented through Vulkan Streamline.",
 		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
 		true, false, true, true },
+	ModeDescription{ PresentationMode::VulkanStreamlineHdr10ToScRgb, L"vulkan-streamline-hdr10-to-scrgb",
+		L"Vulkan Streamline HDR10 -> downstream scRGB WSI",
+		L"Vulkan Streamline / downstream scRGB", L"Corrected all-Vulkan path: Streamline generates into a virtual HDR10 swapchain, then a lower Vulkan layer converts every present to the real scRGB WSI swapchain.",
+		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+		true, false, true, true },
 };
 
 inline const ModeDescription& DescribeMode(PresentationMode mode)
@@ -103,6 +109,7 @@ inline bool UsesFullscreenVulkanWsi(PresentationMode mode)
 	case PresentationMode::ScRgbPreConversion:
 	case PresentationMode::VulkanStreamlineHdr10:
 	case PresentationMode::VulkanStreamlineScRgb:
+	case PresentationMode::VulkanStreamlineHdr10ToScRgb:
 		return true;
 	default:
 		return false;
@@ -112,7 +119,13 @@ inline bool UsesFullscreenVulkanWsi(PresentationMode mode)
 inline bool UsesVulkanStreamline(PresentationMode mode)
 {
 	return mode == PresentationMode::VulkanStreamlineHdr10 ||
-		mode == PresentationMode::VulkanStreamlineScRgb;
+		mode == PresentationMode::VulkanStreamlineScRgb ||
+		mode == PresentationMode::VulkanStreamlineHdr10ToScRgb;
+}
+
+inline bool UsesDownstreamScRgbLayer(PresentationMode mode)
+{
+	return mode == PresentationMode::VulkanStreamlineHdr10ToScRgb;
 }
 
 inline bool OmitsHdrMetadata(PresentationMode mode)

@@ -119,8 +119,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 			ForcesHdr10PresentConversion(mode) ? L"1" : nullptr);
 		SetEnvironmentVariableW(L"DXVK_HDR10_VIA_SCRGB",
 			mode == PresentationMode::VulkanStreamlineScRgb ? L"1" : nullptr);
+		const std::wstring layerPath = (directory / L"runtime").wstring();
+		SetEnvironmentVariableW(L"VK_LAYER_PATH",
+			UsesDownstreamScRgbLayer(mode) ? layerPath.c_str() : nullptr);
+		SetEnvironmentVariableW(L"VK_INSTANCE_LAYERS",
+			UsesDownstreamScRgbLayer(mode) ? L"VK_LAYER_VulkanHDRFrameGen_scRGB" : nullptr);
 		if (mode == PresentationMode::VulkanStreamlineScRgb)
 			Log::Warn("DLSS-G limitation diagnostic: the HDR10-to-scRGB conversion makes Streamline's effective swapchain FP16/scRGB, which NVIDIA documents as unsupported for frame generation");
+		if (UsesDownstreamScRgbLayer(mode))
+			Log::Info("Enabling downstream HDR10 virtual-swapchain to scRGB WSI Vulkan layer");
 		std::wstring dxvkConfig;
 		if (useExclusiveVulkanHdr) {
 			dxvkConfig = L"dxvk.allowFse = True";
