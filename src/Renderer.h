@@ -15,6 +15,12 @@ public:
 
 	bool Initialize(uint32_t width, uint32_t height, FrameGenerationSession* streamline);
 	void SetStreamline(FrameGenerationSession* session) { streamline = session; }
+	// Replaces the moving triangle with neutral patches at known absolute
+	// luminances, to verify how far up the PQ range the display actually goes.
+	void SetNitPattern(bool enabled) { nitPattern = enabled; }
+	// The control panel is drawn with 94% alpha, so anything under it reads at 6%
+	// of its real luminance. Measurement runs need it out of the way.
+	void SetShowUi(bool enabled) { showUi = enabled; }
 	ID3D11Device* Device() const { return device.Get(); }
 	bool FinalizePresentation(HWND window);
 	bool RenderFrame();
@@ -39,6 +45,7 @@ private:
 	bool CreatePipeline();
 	void DrawControlPanel();
 	void LogSignalReadback(float triangleOffset);
+	void LogNitPatternReadback();
 	sl::Constants BuildStreamlineConstants() const;
 	float BackgroundValue() const;
 
@@ -52,6 +59,8 @@ private:
 	bool frameGenerationEnabled = true;
 	bool wsiFifoPresent = false;
 	bool signalReadbackLogged = false;
+	bool nitPattern = false;
+	bool showUi = true;
 	std::array<float, 4> signalReadbackValues{};
 	bool exitRequested = false;
 	std::optional<PresentationMode> requestedMode;

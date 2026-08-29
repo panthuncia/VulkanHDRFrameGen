@@ -29,6 +29,17 @@ struct VsOutput
 
 VsOutput VSMain(uint vertexId : SV_VertexID)
 {
+#if NIT_PATTERN
+    // Fullscreen triangle: the validation pattern owns every pixel so the black
+    // surround is a true 0-nit reference rather than the usual 2-nit clear.
+    VsOutput patternResult;
+    float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
+    patternResult.position = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.5, 1.0);
+    patternResult.currentNdc = patternResult.position.xy;
+    patternResult.previousNdc = patternResult.position.xy;
+    patternResult.barycentric = float3(0.0, 0.0, 0.0);
+    return patternResult;
+#else
     static const float2 vertices[3] = {
         float2(-0.42, -0.34), float2(0.0, 0.46), float2(0.42, -0.34)
     };
@@ -39,6 +50,7 @@ VsOutput VSMain(uint vertexId : SV_VertexID)
     result.barycentric = vertexId == 0 ? float3(1, 0, 0) :
         vertexId == 1 ? float3(0, 1, 0) : float3(0, 0, 1);
     return result;
+#endif
 }
 
 float3 Linear709To2020(float3 value)
@@ -79,6 +91,30 @@ struct PsOutput
 
 PsOutput PSMain(VsOutput input)
 {
+#if NIT_PATTERN
+    // Neutral patches at known absolute luminances on a 0-nit surround. Each
+    // patch is deliberately small: a full-field 1000-nit request is pulled down
+    // hard by an OLED's automatic brightness limiter, which would mask whether
+    // the PQ signal itself survives the presentation path intact.
+    PsOutput patternResult;
+    NIT_TABLE
+    float2 pixel = input.position.xy;
+    float cellWidth = viewportSize.x / float(NIT_COUNT);
+    int index = clamp(int(pixel.x / cellWidth), 0, NIT_COUNT - 1);
+    float2 center = float2((float(index) + 0.5) * cellWidth, viewportSize.y * 0.5);
+    float halfExtent = min(cellWidth * 0.35, viewportSize.y * 0.14);
+    float2 delta = abs(pixel - center);
+    float nits = (delta.x <= halfExtent && delta.y <= halfExtent) ? kNits[index] : 0.0;
+#if OUTPUT_MODE == 0
+    patternResult.color = float4(pow(saturate(nits / 203.0), 1.0 / 2.2).xxx, 1.0);
+#elif OUTPUT_MODE == 1
+    patternResult.color = float4(PqEncode(Linear709To2020(float3(1.0, 1.0, 1.0)) * nits), 1.0);
+#else
+    patternResult.color = float4((nits / 80.0).xxx, 1.0);
+#endif
+    patternResult.motion = float2(0.0, 0.0);
+    return patternResult;
+#else
     PsOutput result;
     float3 linearColor = input.barycentric.x * float3(1.0, 0.08, 0.02) +
         input.barycentric.y * float3(0.06, 1.0, 0.08) +
@@ -107,16 +143,54 @@ PsOutput PSMain(VsOutput input)
     float2 ndcMotion = input.currentNdc - input.previousNdc;
     result.motion = ndcMotion * float2(0.5 * viewportSize.x, -0.5 * viewportSize.y);
     return result;
+#endif
 }
 )";
 
-	ComPtr<ID3DBlob> CompileShader(const char* entry, const char* target, int outputMode)
+	// Single source of truth for the validation pattern, expanded into the shader
+	// so the HLSL table and the CPU-side readback cannot drift apart.
+	inline constexpr std::array kNitLevels{
+		1.0f, 5.0f, 20.0f, 50.0f, 100.0f, 203.0f, 400.0f, 600.0f, 1000.0f, 2000.0f, 4000.0f, 10000.0f };
+
+	float PqDecodeToNits(float value)
 	{
+		constexpr float m1 = 2610.0f / 16384.0f;
+		constexpr float m2 = 2523.0f / 32.0f;
+		constexpr float c1 = 3424.0f / 4096.0f;
+		constexpr float c2 = 2413.0f / 128.0f;
+		constexpr float c3 = 2392.0f / 128.0f;
+		const float p = std::pow(std::clamp(value, 0.0f, 1.0f), 1.0f / m2);
+		return 10000.0f * std::pow(std::max(p - c1, 0.0f) / std::max(c2 - c3 * p, 1e-6f), 1.0f / m1);
+	}
+
+	std::string BuildShaderSource(bool nitPattern)
+	{
+		std::string source = kShaderSource;
+		std::string table = "static const float kNits[" + std::to_string(kNitLevels.size()) + "] = {";
+		for (size_t i = 0; i < kNitLevels.size(); ++i)
+			table += (i ? ", " : "") + std::format("{:.1f}", kNitLevels[i]);
+		table += "};";
+		const std::string placeholder = "NIT_TABLE";
+		if (const size_t position = source.find(placeholder); position != std::string::npos)
+			source.replace(position, placeholder.size(), nitPattern ? table : std::string());
+		return source;
+	}
+
+	ComPtr<ID3DBlob> CompileShader(const char* entry, const char* target, int outputMode,
+		bool nitPattern)
+	{
+		const std::string source = BuildShaderSource(nitPattern);
 		const std::string value = std::to_string(outputMode);
-		D3D_SHADER_MACRO defines[] = { { "OUTPUT_MODE", value.c_str() }, { nullptr, nullptr } };
+		const std::string pattern = nitPattern ? "1" : "0";
+		const std::string count = std::to_string(kNitLevels.size());
+		D3D_SHADER_MACRO defines[] = {
+			{ "OUTPUT_MODE", value.c_str() },
+			{ "NIT_PATTERN", pattern.c_str() },
+			{ "NIT_COUNT", count.c_str() },
+			{ nullptr, nullptr } };
 		ComPtr<ID3DBlob> shader;
 		ComPtr<ID3DBlob> errors;
-		const HRESULT result = D3DCompile(kShaderSource, sizeof(kShaderSource) - 1, "Triangle.hlsl",
+		const HRESULT result = D3DCompile(source.data(), source.size(), "Triangle.hlsl",
 			defines, nullptr, entry, target, D3DCOMPILE_ENABLE_STRICTNESS, 0,
 			shader.GetAddressOf(), errors.GetAddressOf());
 		if (FAILED(result)) {
@@ -292,8 +366,8 @@ bool Renderer::CreatePipeline()
 	const int outputMode = mode == PresentationMode::Sdr ? 0 :
 		mode == PresentationMode::ScRgbPreConversion ? 3 :
 		(description.format == DXGI_FORMAT_R10G10B10A2_UNORM ? 1 : 2);
-	const ComPtr<ID3DBlob> vs = CompileShader("VSMain", "vs_5_0", outputMode);
-	const ComPtr<ID3DBlob> ps = CompileShader("PSMain", "ps_5_0", outputMode);
+	const ComPtr<ID3DBlob> vs = CompileShader("VSMain", "vs_5_0", outputMode, nitPattern);
+	const ComPtr<ID3DBlob> ps = CompileShader("PSMain", "ps_5_0", outputMode, nitPattern);
 	if (!vs || !ps)
 		return false;
 	if (FAILED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr,
@@ -319,9 +393,15 @@ bool Renderer::RenderFrame()
 		return false;
 	if (streamline)
 		streamline->BeginFrame(frameId + 1);
-	ImGui_ImplWin32_NewFrame();
-	ImGui::NewFrame();
-	DrawControlPanel();
+	// Skip the ImGui frame entirely rather than submitting an empty one. Running
+	// NewFrame/Render with no window submitted intermittently faults inside
+	// ImFontAtlasUpdateDrawListsSharedData on the pinned ImGui 1.93 WIP, whose
+	// dynamic font atlas this sample's legacy custom backend does not opt into.
+	if (showUi) {
+		ImGui_ImplWin32_NewFrame();
+		ImGui::NewFrame();
+		DrawControlPanel();
+	}
 
 	const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count();
 	const float currentOffset = std::sin(seconds * 1.25f) * 0.38f;
@@ -361,14 +441,24 @@ bool Renderer::RenderFrame()
 	context->PSSetShader(pixelShader.Get(), nullptr, 0);
 	ID3D11Buffer* buffers[] = { frameConstants.Get() };
 	context->VSSetConstantBuffers(0, 1, buffers);
+	// PSMain reads viewportSize too, both to scale NDC motion into pixel units and
+	// to lay out the nit validation pattern. Without this bind it sampled an unset
+	// constant buffer as zero, which silently reduced every motion vector to (0, 0).
+	context->PSSetConstantBuffers(0, 1, buffers);
 	context->Draw(3, 0);
-	if (!signalReadbackLogged && frameId >= 120 && description.hdr)
-		LogSignalReadback(currentOffset);
+	if (!signalReadbackLogged && frameId >= 120 && description.hdr) {
+		if (nitPattern)
+			LogNitPatternReadback();
+		else
+			LogSignalReadback(currentOffset);
+	}
 
-	ImGui::Render();
-	ID3D11RenderTargetView* uiTarget = backbufferView.Get();
-	context->OMSetRenderTargets(1, &uiTarget, nullptr);
-	imguiBackend.Render(ImGui::GetDrawData());
+	if (showUi) {
+		ImGui::Render();
+		ID3D11RenderTargetView* uiTarget = backbufferView.Get();
+		context->OMSetRenderTargets(1, &uiTarget, nullptr);
+		imguiBackend.Render(ImGui::GetDrawData());
+	}
 
 	++frameId;
 	if (streamline) {
@@ -443,6 +533,52 @@ void Renderer::LogSignalReadback(float triangleOffset)
 		Log::Info("HDR10 D3D11 readback at triangle centroid ({}, {}): PQ=({:.4f}, {:.4f}, {:.4f}, {:.4f})",
 			x, y, values[0], values[1], values[2], values[3]);
 	}
+}
+
+void Renderer::LogNitPatternReadback()
+{
+	signalReadbackLogged = true;
+	D3D11_TEXTURE2D_DESC sourceDesc{};
+	backbuffer->GetDesc(&sourceDesc);
+	D3D11_TEXTURE2D_DESC stagingDesc = sourceDesc;
+	stagingDesc.Usage = D3D11_USAGE_STAGING;
+	stagingDesc.BindFlags = 0;
+	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	stagingDesc.MiscFlags = 0;
+	ComPtr<ID3D11Texture2D> staging;
+	if (FAILED(device->CreateTexture2D(&stagingDesc, nullptr, staging.GetAddressOf()))) {
+		Log::Warn("Could not create the nit-pattern readback texture");
+		return;
+	}
+	context->CopyResource(staging.Get(), backbuffer.Get());
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+		Log::Warn("Could not map the nit-pattern readback texture");
+		return;
+	}
+
+	Log::Info("Nit validation pattern readback ({} patches, backbuffer {}x{}):",
+		kNitLevels.size(), width, height);
+	const float cellWidth = static_cast<float>(width) / static_cast<float>(kNitLevels.size());
+	const uint32_t y = height / 2u;
+	const std::byte* row = static_cast<const std::byte*>(mapped.pData) +
+		static_cast<size_t>(y) * mapped.RowPitch;
+	for (size_t i = 0; i < kNitLevels.size(); ++i) {
+		const uint32_t x = std::clamp(static_cast<uint32_t>(
+			(static_cast<float>(i) + 0.5f) * cellWidth), 0u, width - 1u);
+		if (sourceDesc.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+			const uint32_t pixel = reinterpret_cast<const uint32_t*>(row)[x];
+			const float encoded = static_cast<float>(pixel & 0x3ffu) / 1023.0f;
+			Log::Info("  requested {:>7.0f} nits -> PQ {:.4f} -> decodes to {:>7.1f} nits",
+				kNitLevels[i], encoded, PqDecodeToNits(encoded));
+		} else if (sourceDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+			const auto* pixel = reinterpret_cast<const uint16_t*>(row) + static_cast<size_t>(x) * 4u;
+			const float value = DirectX::PackedVector::XMConvertHalfToFloat(pixel[0]);
+			Log::Info("  requested {:>7.0f} nits -> scRGB {:.4f} -> {:>7.1f} nits",
+				kNitLevels[i], value, value * 80.0f);
+		}
+	}
+	context->Unmap(staging.Get(), 0);
 }
 
 std::optional<PresentationMode> Renderer::ConsumeRequestedMode()
