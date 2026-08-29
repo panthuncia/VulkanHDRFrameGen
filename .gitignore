@@ -4,3 +4,8 @@
 /external/streamline-sdk-v2.12.0.zip
 *.log
 imgui.ini
+/tools/vkhdrtest/*.exe
+/tools/vkhdrtest/*.obj
+/tools/vkhdrtest/*.pdb
+/tools/vkhdrtest/*.spv
+crash.dmp
