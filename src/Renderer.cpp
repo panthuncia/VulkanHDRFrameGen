@@ -361,6 +361,10 @@ bool Renderer::RenderFrame()
 	context->PSSetShader(pixelShader.Get(), nullptr, 0);
 	ID3D11Buffer* buffers[] = { frameConstants.Get() };
 	context->VSSetConstantBuffers(0, 1, buffers);
+	// PSMain reads viewportSize too, to scale NDC motion into pixel units. Without
+	// this bind it sampled an unset constant buffer as zero, which silently reduced
+	// every motion vector to (0, 0).
+	context->PSSetConstantBuffers(0, 1, buffers);
 	context->Draw(3, 0);
 	if (!signalReadbackLogged && frameId >= 120 && description.hdr)
 		LogSignalReadback(currentOffset);
