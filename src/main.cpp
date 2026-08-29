@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include <imgui_impl_win32.h>
 #include <shellapi.h>
+#include <dbghelp.h>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
 	HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -24,6 +25,37 @@ namespace
 	};
 
 	AppState* appState = nullptr;
+
+	std::filesystem::path ExecutablePath();
+
+	// The Streamline + layer mode faults on roughly one start in six, and the fault
+	// never reproduces under a debugger -- attaching one slows startup enough to hide
+	// the race. Write a minidump from inside the process instead, so the crash can be
+	// analysed post mortem from an ordinary run.
+	LONG CALLBACK WriteCrashDump(EXCEPTION_POINTERS* exception)
+	{
+		if (!exception || !exception->ExceptionRecord ||
+			exception->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+			return EXCEPTION_CONTINUE_SEARCH;
+
+		static std::atomic<bool> written{ false };
+		if (written.exchange(true))
+			return EXCEPTION_CONTINUE_SEARCH;
+
+		const auto path = ExecutablePath().parent_path() / L"crash.dmp";
+		const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+			CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file != INVALID_HANDLE_VALUE) {
+			MINIDUMP_EXCEPTION_INFORMATION info{};
+			info.ThreadId = GetCurrentThreadId();
+			info.ExceptionPointers = exception;
+			info.ClientPointers = FALSE;
+			MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
+				MiniDumpWithThreadInfo, &info, nullptr, nullptr);
+			CloseHandle(file);
+		}
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
 
 	std::filesystem::path ExecutablePath()
 	{
@@ -49,6 +81,22 @@ namespace
 		if (arguments)
 			LocalFree(arguments);
 		return mode;
+	}
+
+	// Diagnostic override: run any presentation mode through the
+	// application-controlled fullscreen-exclusive path, so FSE can be isolated
+	// from the HDR10 color space when triaging swapchain-creation failures.
+	bool CommandLineFlag(std::wstring_view flag)
+	{
+		int count = 0;
+		wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+		bool found = false;
+		for (int i = 1; arguments && i < count; ++i)
+			if (std::wstring_view(arguments[i]) == flag)
+				found = true;
+		if (arguments)
+			LocalFree(arguments);
+		return found;
 	}
 
 	void Relaunch(PresentationMode mode)
@@ -92,6 +140,7 @@ namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 {
+	AddVectoredExceptionHandler(1, &WriteCrashDump);
 	try {
 		// Monitor rectangles must be physical pixels. A DPI-virtualized
 		// borderless window does not cover the output and cannot become eligible
@@ -111,10 +160,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 		// Windows. In particular, NVIDIA's composited Vulkan path can expose HDR
 		// surface formats but still interpret their signal incorrectly. Keep this
 		// scoped to the Vulkan WSI tests, including the all-Vulkan Streamline mode.
-		const bool useExclusiveVulkanHdr = UsesFullscreenVulkanWsi(mode);
+		const bool forceApplicationFse = CommandLineFlag(L"--app-fse");
+		const bool applicationControlledFse = UsesApplicationControlledFse(mode) || forceApplicationFse;
+		// --app-fse also needs the borderless output-covering window, otherwise the
+		// swapchain can never be eligible for fullscreen-exclusive in the first place.
+		// --windowed forces an ordinary decorated window instead, to test whether a
+		// presentation path still delivers HDR without any fullscreen eligibility.
+		const bool forceWindowed = CommandLineFlag(L"--windowed");
+		const bool useExclusiveVulkanHdr =
+			(UsesFullscreenVulkanWsi(mode) || forceApplicationFse) && !forceWindowed;
 		SetEnvironmentVariableW(L"DXVK_CHAIN_FSE", nullptr);
 		SetEnvironmentVariableW(L"DXVK_APPLICATION_CONTROLLED_FSE",
-			UsesApplicationControlledFse(mode) ? L"1" : nullptr);
+			applicationControlledFse ? L"1" : nullptr);
 		SetEnvironmentVariableW(L"DXVK_FORCE_HDR10_PRESENT_CONVERSION",
 			ForcesHdr10PresentConversion(mode) ? L"1" : nullptr);
 		const std::wstring layerPath = (directory / L"runtime").wstring();
@@ -124,8 +181,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 			UsesDownstreamScRgbLayer(mode) ? L"VK_LAYER_VulkanHDRFrameGen_scRGB" : nullptr);
 		if (UsesDownstreamScRgbLayer(mode))
 			Log::Info("Enabling downstream HDR10 virtual-swapchain to scRGB WSI Vulkan layer");
+		// dxvk.allowFse and the borderless window are separate variables, but the
+		// mode table couples them. These overrides decouple the two so a dim result
+		// can be attributed to one or the other rather than to both at once.
+		const bool allowFse = (useExclusiveVulkanHdr || CommandLineFlag(L"--allow-fse"))
+			&& !CommandLineFlag(L"--no-allow-fse");
 		std::wstring dxvkConfig;
-		if (useExclusiveVulkanHdr) {
+		if (allowFse) {
 			dxvkConfig = L"dxvk.allowFse = True";
 			std::array<wchar_t, 256> deviceFilter{};
 			const DWORD filterLength = GetEnvironmentVariableW(L"CS_VULKAN_DEVICE_FILTER",
@@ -140,7 +202,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 		SetEnvironmentVariableW(L"DXVK_CONFIG", dxvkConfig.empty() ? nullptr : dxvkConfig.c_str());
 		if (useExclusiveVulkanHdr)
 			Log::Info("Vulkan HDR WSI: enabling DXVK fullscreen-exclusive HDR support");
-		if (UsesApplicationControlledFse(mode))
+		if (applicationControlledFse)
 			Log::Warn("Crash diagnostic active: the tested NVIDIA driver access-violates during the application-controlled FSE surface-format query");
 		if (ForcesHdr10PresentConversion(mode))
 			Log::Info("A/B diagnostic active: forcing DXVK HDR10 PQ -> scRGB -> HDR10 present conversion");
@@ -150,7 +212,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 		windowClass.lpfnWndProc = &WindowProcedure;
 		windowClass.hInstance = instance;
 		windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-		windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+		// A distinctive background makes it unambiguous whether anything from the
+		// swapchain reaches the window at all. If the client area shows this colour,
+		// nothing was presented; if it shows white, the presented image really is white.
+		windowClass.hbrBackground = CommandLineFlag(L"--bg-magenta")
+			? CreateSolidBrush(RGB(255, 0, 255))
+			: reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
 		windowClass.lpszClassName = kWindowClass;
 		if (!RegisterClassExW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
 			throw std::runtime_error("RegisterClassExW failed");
@@ -204,6 +271,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand)
 		if (!dxvk.Load(directory / L"runtime"))
 			throw std::runtime_error("The bundled DXVK runtime could not be loaded");
 		Renderer renderer(dxvk, mode);
+		if (CommandLineFlag(L"--no-ui"))
+			renderer.SetShowUi(false);
+		if (CommandLineFlag(L"--nits")) {
+			renderer.SetNitPattern(true);
+			Log::Info("Nit validation pattern enabled: neutral patches at known luminances on black");
+		}
 		if (!renderer.Initialize(renderWidth, renderHeight, nullptr))
 			throw std::runtime_error("Renderer initialization failed");
 		if (vulkanStreamline && !vulkanStreamline->BindDxvkDevice(renderer.Device()))
