@@ -75,12 +75,17 @@ add_executable(VulkanHDRFrameGen WIN32
 target_compile_features(VulkanHDRFrameGen PRIVATE cxx_std_23)
 target_compile_definitions(VulkanHDRFrameGen PRIVATE UNICODE _UNICODE)
 target_compile_options(VulkanHDRFrameGen PRIVATE /W4 /permissive- /wd5103)
+# Keep debug info in the optimised build. This is a diagnostic sample whose whole
+# job is producing analysable failures, and without a PDB a crash dump resolves to
+# nothing but module+offset.
+target_compile_options(VulkanHDRFrameGen PRIVATE $<$<CONFIG:Release>:/Zi>)
+target_link_options(VulkanHDRFrameGen PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
 target_include_directories(VulkanHDRFrameGen PRIVATE
     "${DXVK_ROOT}/include"
     "${STREAMLINE_ROOT}/include"
     "${IMGUI_ROOT}"
     "${IMGUI_ROOT}/backends")
-target_link_libraries(VulkanHDRFrameGen PRIVATE d3d12 d3dcompiler shell32 user32 Vulkan::Vulkan)
+target_link_libraries(VulkanHDRFrameGen PRIVATE d3d12 d3dcompiler shell32 user32 dbghelp Vulkan::Vulkan)
 
 set_target_properties(VulkanHDRFrameGen PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
